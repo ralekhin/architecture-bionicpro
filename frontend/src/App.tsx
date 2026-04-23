@@ -1,23 +1,41 @@
-import React from 'react';
-import { ReactKeycloakProvider } from '@react-keycloak/web';
-import Keycloak, { KeycloakConfig } from 'keycloak-js';
+import React, { useEffect, useState } from 'react';
 import ReportPage from './components/ReportPage';
-
-const keycloakConfig: KeycloakConfig = {
-  url: process.env.REACT_APP_KEYCLOAK_URL,
-  realm: process.env.REACT_APP_KEYCLOAK_REALM||"",
-  clientId: process.env.REACT_APP_KEYCLOAK_CLIENT_ID||""
-};
-
-const keycloak = new Keycloak(keycloakConfig);
+import { login, handleCallback, checkAuth } from './auth';
 
 const App: React.FC = () => {
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const code = urlParams.get('code');
+
+    if (code) {
+      // Обрабатываем колбэк от Keycloak
+      handleCallback()
+        .then(() => {
+          window.history.replaceState({}, document.title, '/');
+          setIsAuthenticated(true);
+        })
+        .catch(err => {
+          console.error('Callback error:', err);
+          setIsAuthenticated(false);
+        });
+    } else {
+      // Проверяем текущую сессию
+      checkAuth()
+        .then(setIsAuthenticated)
+        .catch(() => setIsAuthenticated(false));
+    }
+  }, []);
+
+  if (isAuthenticated === null) {
+    return <div>Loading...</div>;
+  }
+
   return (
-    <ReactKeycloakProvider authClient={keycloak}>
-      <div className="App">
-        <ReportPage />
-      </div>
-    </ReactKeycloakProvider>
+    <div className="App">
+      <ReportPage isAuthenticated={isAuthenticated} onLogin={login} />
+    </div>
   );
 };
 
