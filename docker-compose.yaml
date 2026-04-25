@@ -13,7 +13,7 @@ services:
       - "5433:5432"
 
   keycloak:
-    image: quay.io/keycloak/keycloak:21.1
+    image: quay.io/keycloak/keycloak:26.6.1
     environment:
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: admin
@@ -21,11 +21,14 @@ services:
       KC_DB_URL: jdbc:postgresql://keycloak_db:5432/keycloak_db
       KC_DB_USERNAME: keycloak_user
       KC_DB_PASSWORD: keycloak_password
+      KC_HOSTNAME: localhost
+      KC_HOSTNAME_PORT: 8080
+      KC_HTTP_ENABLED: "true"
     command: 
       - start-dev
       - --import-realm
     volumes:
-      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json
+      - ./keycloak/keycloak-results-export.json:/opt/keycloak/data/import/realm-export.json
     ports:
       - "8080:8080"
     depends_on:
@@ -34,6 +37,7 @@ services:
   openldap:
     image: osixia/openldap:1.5.0
     container_name: bionicpro-openldap
+    command: ["--copy-service"]
     environment:
       LDAP_ORGANISATION: "BionicPRO International"
       LDAP_DOMAIN: "example.com"
@@ -41,6 +45,7 @@ services:
       LDAP_READONLY_USER: "true"
       LDAP_READONLY_USER_USERNAME: "keycloak"
       LDAP_READONLY_USER_PASSWORD: "keycloak"
+      LDAP_REMOVE_CONFIG_AFTER_SETUP: "false"
     ports:
       - "389:389"
       - "636:636"
@@ -62,10 +67,12 @@ services:
       - redis
       - keycloak
     environment:
-      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_URL: http://host.docker.internal:8080
       REDIS_URL: redis://redis:6379
       FRONTEND_URL: http://localhost:3000
-      API_URL: http://reports-api:8000   # Позже подключим сервис отчётов
+      API_URL: http://reports-api:8000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   frontend:
     build:
@@ -190,17 +197,23 @@ services:
     container_name: bionicpro-clickhouse
     ports:
       - "8123:8123"
-      - "9000:9000"
     volumes:
       - ./clickhouse-data:/var/lib/clickhouse
       - ./clickhouse/init:/docker-entrypoint-initdb.d  # <-- скрипты инициализации
     environment:
       CLICKHOUSE_DB: bionicpro
       CLICKHOUSE_USER: default
-      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_PASSWORD: clickhouse
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    healthcheck:
+      test: [ "CMD", "clickhouse-client", "--query", "SELECT 1" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
 
   crm-db:
     image: postgres:14
+    container_name: bionicpro-crm-db
     environment:
       POSTGRES_DB: crm
       POSTGRES_USER: crm_user
@@ -210,21 +223,28 @@ services:
       - ./postgres/init_crm.sql:/docker-entrypoint-initdb.d/init.sql
     ports:
       - "5434:5432"
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U crm_user -d crm" ]
+      interval: 10s
+      retries: 5
+
 
   reports-api:
     build: ./reports-api
     container_name: bionicpro-reports-api
+    restart: on-failure
     ports:
       - "8001:8000"
     depends_on:
-      - clickhouse
+      clickhouse:
+        condition: service_healthy
     environment:
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: 8123
       CLICKHOUSE_USER: default
-      CLICKHOUSE_PASSWORD: ""
-      CLICKHOUSE_DATABASE: bionicpro
-      CLICKHOUSE_DATAMART_TABLE: reports_datamart
+      CLICKHOUSE_PASSWORD: clickhouse
+#      CLICKHOUSE_DATABASE: bionicpro
+      CLICKHOUSE_DATAMART_TABLE: crm_cdc.reports_datamart_v2
 
   minio:
     image: minio/minio:latest
@@ -247,13 +267,18 @@ services:
   # Инициализация бакета
   minio-create-bucket:
     image: minio/mc:latest
+    restart: on-failure
     depends_on:
       - minio
     entrypoint: >
       /bin/sh -c "
-      /usr/bin/mc config host add myminio http://minio:9000 minioadmin minioadmin;
+      until /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin; do
+        echo 'Waiting for MinIO...';
+        sleep 2;
+      done;
       /usr/bin/mc mb myminio/reports --ignore-existing;
       /usr/bin/mc anonymous set download myminio/reports;
+      echo 'Bucket reports is ready and public';
       exit 0;
       "
   nginx-cdn:
@@ -283,7 +308,7 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      CLUSTER_ID: 'MkU3OEVBNTcwNTJENDM2Q'
+      CLUSTER_ID: '0h8cCvN-SpGpOOiFOS4Q8w'
     healthcheck:
       test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092"]
       interval: 10s
@@ -316,3 +341,39 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
+
+  connect-init:
+    image: curlimages/curl:latest
+    restart: on-failure
+    depends_on:
+      - kafka-connect
+    entrypoint: >
+      /bin/sh -c "
+      until curl -s http://kafka-connect:8083/connectors > /dev/null; do
+        echo 'Waiting for Kafka Connect...';
+        sleep 5;
+      done;
+      sleep 10;
+      echo 'Registering CRM connector...';
+      curl -X POST -H 'Content-Type: application/json' --data '{
+        \"name\": \"crm-connector\",
+        \"config\": {
+          \"connector.class\": \"io.debezium.connector.postgresql.PostgresConnector\",
+          \"database.hostname\": \"crm-db\",
+          \"database.port\": \"5432\",
+          \"database.user\": \"crm_user\",
+          \"database.password\": \"crm_password\",
+          \"database.dbname\": \"crm\",
+          \"database.server.name\": \"crm\",
+          \"table.include.list\": \"public.crm_clients\",
+          \"plugin.name\": \"pgoutput\",
+          \"topic.prefix\": \"crm\",
+          \"transforms\": \"unwrap\",
+          \"transforms.unwrap.type\": \"io.debezium.transforms.ExtractNewRecordState\",
+          \"transforms.unwrap.drop.tombstones\": \"false\",
+          \"transforms.unwrap.delete.handling.mode\": \"rewrite\"
+        }
+      }' http://kafka-connect:8083/connectors;
+      echo 'Connector registered.';
+      exit 0;
+      "

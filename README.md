@@ -1,3 +1,59 @@
+## ЗАПУСК
+
+1. Выполните `docker-compose up -d`
+2. Доступные интерфейсы:
+   - Фронтенд: http://localhost:3000
+   - Keycloak Admin: http://localhost:8080 (admin/admin)
+   - MinIO Console: http://localhost:9001 (minioadmin/minioadmin)
+   - Airflow: http://localhost:8081 (admin/admin)
+   - Nginx CDN: http://localhost:8082
+
+## СКРИНШОТЫ
+
+### docker-compose up
+
+![docker-compose-up.png](screenshot/docker-compose-up.png)
+
+### Keycloak PKCE
+
+![keycloak_pkce.png](screenshot/keycloak_pkce.png)
+
+### Keycloak OTP
+
+![keycloak_otp.png](screenshot/keycloak_otp.png)
+
+### Keycloak LDAP
+
+![keycloak_ldap.png](screenshot/keycloak_ldap.png)
+
+### Yandex ID Button
+
+![yandexidbutton.png](screenshot/yandexidbutton.png)
+
+### Airflow
+
+![airflow.png](screenshot/airflow.png)
+
+### Clickhouse
+
+![clickhouse.png](screenshot/clickhouse.png)
+
+### Minio
+
+![minio.png](screenshot/minio.png)
+
+### CDN
+
+![cdn.png](screenshot/cdn.png)
+
+### Cache invalidation
+
+![cache.png](screenshot/cache.png)
+
+### CDC
+
+![cdc.png](screenshot/cdc.png)
+
 ## Задание 1. Повышение безопасности системы
 
 | Ожидаемый результат                | Реализация                                                                                                                                            |
@@ -34,9 +90,9 @@
 
 ## Задание 4. Повышение оперативности и стабильности CRM
 
-| Ожидаемый результат           | Реализация                                                                                                                                                                                              |
-|-------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Kafka и Kafka Connect**     | Добавлены сервисы `kafka` и `kafka-connect` в `docker-compose.yaml`.                                                                                                                                    |
-| **Debezium коннектор**        | [crm-connector.json](debezium/crm-connector.json)                                                                                                                                                       |
-| **Приём данных в ClickHouse** | [02_create_cdc_tables.sql](clickhouse/init/02_create_cdc_tables.sql) – создаёт Kafka‑таблицу, таблицу‑хранилище и материализованное представление.                                                      |
-| **Новая витрина**             | Материализованное представление `crm_cdc.crm_clients_mv` автоматически переносит изменения из Kafka в таблицу `crm_cdc.crm_clients`. Сервис `reports-api` использует эти данные для построения отчётов. |
+| Ожидаемый результат           | Реализация                                                                                                                                                                                                                                            |
+|-------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Kafka и Kafka Connect**     | Добавлены сервисы `kafka` и `kafka-connect` в `docker-compose.yaml`.                                                                                                                                                                                  |
+| **Debezium коннектор**        | [crm-connector.json](debezium/crm-connector.json)                                                                                                                                                                                                     |
+| **Приём данных в ClickHouse** | [02_create_cdc_tables.sql](clickhouse/init/02_create_cdc_tables.sql) – создаёт Kafka‑таблицу, таблицу‑хранилище с движком `ReplacingMergeTree` и материализованное представление `crm_cdc.crm_clients_mv`.                                            |
+| **Витрина для отчётности**    | В том же скрипте создаётся таблица `crm_cdc.reports_datamart_v2`, которая в реальном времени объединяет актуальные CRM‑данные (`crm_cdc.crm_clients`) с агрегированной телеметрией (`bionicpro.raw_telemetry`). API отчётов переведён на эту витрину. |

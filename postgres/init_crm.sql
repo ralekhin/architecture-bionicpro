@@ -1,3 +1,6 @@
+ALTER SYSTEM SET wal_level = logical;
+SELECT pg_reload_conf();
+
 -- Создание таблицы клиентов и протезов
 CREATE TABLE IF NOT EXISTS crm_clients (
     user_id          VARCHAR(255) PRIMARY KEY,

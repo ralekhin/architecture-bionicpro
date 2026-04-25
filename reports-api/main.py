@@ -30,22 +30,21 @@ def generate_report_from_ch(user_id: str) -> dict:
     """Извлекает данные из новой витрины crm_cdc.reports_datamart_v2."""
     query = f"""
     SELECT
-        c.user_id,
-        c.user_name,
-        c.email,
-        c.prosthesis_id,
-        c.prosthesis_model,
-        t.last_activity,
-        t.total_movements,
-        t.avg_response_time_ms,
-        t.battery_avg_level,
-        t.total_usage_hours,
-        t.calibration_count,
-        t.report_date
-    FROM crm_cdc.reports_datamart_v2 AS t
-    LEFT JOIN crm_cdc.crm_clients AS c ON t.user_id = c.user_id
-    WHERE t.user_id = %(user_id)s AND c.__deleted = 0
-    ORDER BY t.report_date DESC
+        user_id,
+        user_name,
+        email,
+        prosthesis_id,
+        prosthesis_model,
+        last_activity,
+        total_movements,
+        avg_response_time_ms,
+        battery_avg_level,
+        total_usage_hours,
+        calibration_count,
+        report_date
+    FROM {settings.clickhouse_datamart_table}
+    WHERE user_id = %(user_id)s
+    ORDER BY report_date DESC
     LIMIT 1
     """
     result = ch_client.query(query, parameters={"user_id": user_id})
@@ -54,7 +53,6 @@ def generate_report_from_ch(user_id: str) -> dict:
     columns = result.column_names
     row = result.result_rows[0]
     report = dict(zip(columns, row))
-    # Преобразование дат
     if report.get("last_activity"):
         report["last_activity"] = report["last_activity"].isoformat()
     if report.get("report_date"):
